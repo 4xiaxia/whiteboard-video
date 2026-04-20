@@ -31,7 +31,7 @@ const H_PADDING = 80;
 const ITEM_GAP = 40;
 
 const TYPE_HEIGHT: Record<string, number> = {
-  title: 80, box: 80, svg: 250, arrow: 40, badge: 60,
+  title: 80, box: 80, svg: 250, image: 200, stamp: 120, arrow: 40, badge: 60,
 };
 
 function layoutScene(elements: any[]) {
@@ -44,7 +44,7 @@ function layoutScene(elements: any[]) {
   const rowHeights = rowKeys.map(key =>
     Math.max(...rowMap[key].map(({ elem }) => {
       const base = TYPE_HEIGHT[elem.type] || 80;
-      return elem.type === "svg" ? base * (elem.scale || 1) : base;
+      return (elem.type === "svg" || elem.type === "image") ? base * (elem.scale || 1) : base;
     }))
   );
   const totalContentH = rowHeights.reduce((a, b) => a + b, 0);
@@ -99,6 +99,23 @@ const Pop: React.FC<{ delay?: number; children: React.ReactNode }> = ({ delay = 
   const d = Math.floor(delay * FPS);
   const s = spring({ frame: f - d, fps: FPS, config: { stiffness: 120, damping: 14 } });
   return <div style={{ transform: `scale(${f < d ? 0 : s})`, transformOrigin: "center" }}>{children}</div>;
+};
+
+const StampIn: React.FC<{ delay?: number; children: React.ReactNode }> = ({ delay = 0, children }) => {
+  const f = useCurrentFrame();
+  const d = Math.floor(delay * FPS);
+  const s = spring({ frame: f - d, fps: FPS, config: { stiffness: 200, damping: 12 } });
+  const scale = f < d ? 0 : interpolate(s, [0, 1], [2.5, 1]);
+  const rotate = f < d ? 0 : interpolate(s, [0, 1], [-30, 0]);
+  return (
+    <div style={{
+      transform: `scale(${f < d ? 0 : scale}) rotate(${rotate}deg)`,
+      transformOrigin: "center",
+      opacity: f < d ? 0 : 1,
+    }}>
+      {children}
+    </div>
+  );
 };
 
 const RoughBox: React.FC<{
@@ -268,6 +285,49 @@ function renderElement(e: any) {
         </div>
       );
     }
+    case "image": {
+      const sc = e.scale || 1;
+      const imgSize = Math.round(200 * sc);
+      return (
+        <div style={{ ...style, height: imgSize }}>
+          <Img src={staticFile(e.src)} style={{ width: imgSize, height: imgSize, objectFit: "contain" }} />
+        </div>
+      );
+    }
+    case "stamp": {
+      // 印章样式：圆形+粗边框+衬线体+微倾斜，参照video-newspaper
+      const stampColors: Record<string, { border: string; text: string }> = {
+        "夯": { border: "#C02020", text: "#C02020" },
+        "顶级": { border: "#B8860B", text: "#B8860B" },
+        "人上人": { border: "#1565C0", text: "#1565C0" },
+        "NPC": { border: "#616A6B", text: "#616A6B" },
+        "拉完了": { border: "#2C3E50", text: "#2C3E50" },
+      };
+      const sc = e.scale || 1;
+      const sz = Math.round(140 * sc);
+      const colors = stampColors[e.content] || stampColors["NPC"];
+      const fontSize = e.content.length <= 2 ? Math.round(sz * 0.36) : Math.round(sz * 0.26);
+      return (
+        <div style={{ ...style, height: sz }}>
+          <div style={{
+            width: sz, height: sz,
+            border: `4px solid ${colors.border}`,
+            borderRadius: "50%",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            transform: "rotate(-15deg)",
+          }}>
+            <span style={{
+              fontFamily: "'Noto Serif SC', serif",
+              fontSize, color: colors.text,
+              fontWeight: 900, lineHeight: 1.2, textAlign: "center",
+              whiteSpace: "pre-line",
+            }}>
+              {e.content}
+            </span>
+          </div>
+        </div>
+      );
+    }
     case "arrow":
       return (
         <div style={{ ...style, height: 40 }}>
@@ -340,7 +400,8 @@ export const LightclawaceVideo: React.FC = () => {
               {laid.map((config, j) => {
                 const trigger = sConfig.elements[j].trigger;
                 const delay = (trigger / subCount) * sceneDur;
-                const AnimComp = config.animation === "pop" ? Pop : Fade;
+                const anim = sConfig.elements[j].animation;
+                const AnimComp = anim === "stampIn" ? StampIn : anim === "pop" ? Pop : Fade;
                 return (
                   <AnimComp key={j} delay={delay}>
                     {renderElement(config)}

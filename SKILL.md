@@ -77,6 +77,7 @@ cp {SKILL_DIR}/.env.example {SKILL_DIR}/.env
 | `references/layout-engine.md` | Step 6 实现或复制布局引擎时 |
 | `references/components.md` | Step 6 需要查看组件实现细节时 |
 | `references/canonical-video-reference.md` | Step 6 **必读**，照抄的起点 |
+| `references/publish-copywriting.md` | Step 8 生成发布文案和标签时 |
 
 ## 设计规范速查
 
@@ -343,6 +344,59 @@ npx remotion render src/index.tsx VideoMain \
   topic：{topic}
 ```
 
+### Step 8: 生成短视频发布文案和标签 🚀 必做
+
+**必读** `references/publish-copywriting.md`。
+
+渲染完成后，基于 scene-config.json 自动生成**纯内容**发布文案，写入 `{OUTPUT_DIR}/publish.md`。**原则：拿来即用，不给选择题，无任何小标题/说明/装饰**。
+
+**输出格式（严格遵守，纯内容按顺序排列，空行分隔）：**
+
+```
+[标题 14-20字]
+
+[正文第1段 钩子 20-40字]
+
+[正文第2段 核心内容 40-80字]
+
+[正文第3段 CTA引导 20-30字]
+
+#标签1 #标签2 #标签3 ... （10-12 个一行，空格分隔）
+```
+
+**示例（完整 publish.md 内容）：**
+
+```
+锐评2026十款AI视频软件，从夯到拉依次排名！
+
+作为用了一年AI视频软件的老用户，掏心窝子说句实话👇
+
+2026年AI视频格局洗牌：Sora 2和即梦并列"夯"；可灵和Veo 3并列"顶级"；海螺、Vidu、拍我AI、Runway属于"人上人"；通义万象和SD只能算"NPC"。
+
+做漫剧选可灵，做特效选Veo3，做打戏选海螺，预算有限闭眼冲拍我AI。你最常用哪款？评论区告诉我！
+
+#AI视频 #AI工具推荐 #Sora #可灵 #即梦 #Veo3 #Runway #AIGC #AI测评 #2026AI #国产AI #AI视频软件
+```
+
+**AI 执行流程：**
+
+1. 读取 `{OUTPUT_DIR}/scene-config.json`，提取 `meta.title` 和所有 subtitles
+2. 从讲解稿提炼核心关键词 3-5 个
+3. 按上述格式直接写入 `{OUTPUT_DIR}/publish.md`
+4. 在对话中同步展示内容给用户
+
+**严禁出现：**
+- `## 标题` `## 正文` `## 标签` 之类的小标题
+- "以下是..." "候选方案" "发布建议" 之类的说明文字
+- 多个候选、平台分版、检查清单
+- emoji 堆砌（每段最多 1 个）
+
+**内容要求：**
+- 标题只给一个 14-20 字，带数字/情绪词/悬念至少 2 项
+- 正文三段共 80-150 字（钩子→内容锚点→CTA）
+- 标签 10-12 个，一行，带 `#` 空格分隔
+- 紧扣视频实际内容，禁止虚假承诺
+
 ## 输出目录结构
 
 ```
@@ -355,7 +409,8 @@ npx remotion render src/index.tsx VideoMain \
 │       └── ...
 ├── assets/               # SVG 插图
 ├── cover.png             # 封面（可选）
-└── video.mp4             # 最终输出
+├── video.mp4             # 最终输出
+└── publish.md            # 短视频发布文案+标签（Step 8 产物）
 ```
 
 ## Troubleshooting
