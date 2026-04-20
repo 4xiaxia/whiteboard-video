@@ -1,0 +1,13 @@
+{
+  "totalFrames": 90,
+  "totalDuration": 3.0,
+  "cover": null,
+  "scenes": [
+    {
+      "id": "scene1",
+      "startFrame": 0,
+      "durationFrames": 90,
+      "duration": 3.0
+    }
+  ]
+}

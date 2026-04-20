@@ -1,6 +1,6 @@
 ---
-name: video-template
-description: "手绘风格技术讲解视频模板。当用户要求生成技术讲解视频、将文章/代码转化为视频、制作知识讲解动画时使用。配合 remotion 技能和 vibevoice-tts 技能（或腾讯云TTS）使用。"
+name: whiteboard-video
+description: "手绘风格技术讲解视频模板。当用户要求生成技术讲解视频、将文章/代码转化为视频、制作知识讲解动画时使用。自带腾讯云 TTS 脚本与 Remotion 项目；如需本地 TTS 请额外配合 vibevoice-tts 技能（可选）。"
 ---
 
 # 手绘风格技术讲解视频模板
@@ -12,455 +12,387 @@ description: "手绘风格技术讲解视频模板。当用户要求生成技术
 ## 核心原则
 
 1. **语音说信息，画面演概念，文字只出现关键词/公式**
-2. **每场景少元素、有重点，插图+框图混合**
-3. **稿子要有逻辑递进：全局层层递进，场景内也层层递进**
+2. **每场景少元素、有重点**
+3. **稿子层层递进**：全局递进，场景内也递进
+4. **单一数据源驱动**：`scene-config.json` 是演讲稿、语音、动画、字幕的唯一事实源，视频代码零硬编码
+5. **照抄 canonical 实现**：每次新视频以 `LightclawaceVideo.tsx` 为蓝本复制改造，不重新发明组件
 
 ## 视频规格
 
-- 竖屏 9:16，1080×1920，30fps
-- 总时长建议 1-4 分钟
-- 每场景 10-20 秒
+- 竖屏 9:16，1080x1920，30fps
+- 总时长约 3 分钟（~180 秒）
+- 7-8 个场景，每场景 22-26 秒
+- 每场景 140-170 字（腾讯云 TTS 专业梓欣 602005 + 1.1 倍速，实测约 6.5 字/秒）
+- 总字数约 1000-1200 字
 
-## 设计规范 (Design Tokens)
+## 路径约定
+
+执行前必须先确定以下变量：
+
+| 变量 | 含义 | 值 |
+|------|------|-----|
+| `{CWD}` | 当前工作目录 | `pwd` 的结果 |
+| `{SKILL_DIR}` | 本技能目录 | `~/.codebuddy/skills/skills/whiteboard-video` |
+| `{OUTPUT_DIR}` | 本次视频的输出目录 | `{CWD}/output/{topic}-{timestamp}` |
+| `{REMOTION_DIR}` | Remotion 项目目录 | `{SKILL_DIR}/remotion-project` |
+| `{ENV_FILE}` | 腾讯云密钥文件 | `{SKILL_DIR}/.env`（**不是 {CWD}/.env**） |
+| `{topic}` | 视频英文 slug | 小写+连字符，如 `claude-tools`、`lightclawace` |
+| `{timestamp}` | 生成时间戳 | `YYYYMMDD-HHmm` |
+
+## Installation（首次使用 / 迁移新服务器）
+
+**系统依赖：** `python3` + `node` (>= 18) + `npm` + `ffmpeg`（提供 ffprobe）
+
+一键初始化：
+```bash
+cd {SKILL_DIR}
+bash scripts/setup.sh
+```
+
+setup.sh 会：
+1. 检查系统依赖（缺了会报错并提示 brew/apt 命令）
+2. `pip install -r requirements.txt`（腾讯云 SDK + python-dotenv）
+3. `cd remotion-project && npm install`（首次约 2-5 分钟）
+4. 生成 `.env.example` 模板供用户填密钥
+
+**必备文件检查：** `{REMOTION_DIR}/public/bgm.mp3` 必须存在（背景音乐，随 skill 分发）。丢失则从备份复制或重新获取。
+
+**密钥配置：**
+```bash
+cp {SKILL_DIR}/.env.example {SKILL_DIR}/.env
+# 编辑 .env 填入 TENCENT_SECRET_ID 和 TENCENT_SECRET_KEY
+```
+
+**可选外部依赖：** 如需本地 TTS（vibevoice），安装 `~/.codebuddy/skills/skills/vibevoice-tts` 并跑其 setup.sh；未安装时将 `meta.ttsProvider` 保持为 `"tencent"`。
+
+## 参考文档（按需加载）
+
+主流程涉及的详细规范存放在 `references/`：
+
+| 文档 | 何时阅读 |
+|------|---------|
+| `references/script-writing.md` | Step 1 写演讲稿时 |
+| `references/scene-config-schema.md` | Step 2 设计 scene-config.json 时 |
+| `references/cover-prompt.md` | Step 2.5 生成封面提示词时 |
+| `references/layout-engine.md` | Step 6 实现或复制布局引擎时 |
+| `references/components.md` | Step 6 需要查看组件实现细节时 |
+| `references/canonical-video-reference.md` | Step 6 **必读**，照抄的起点 |
+
+## 设计规范速查
 
 ### 色彩
-- 背景：`#F5F5F0`（米白方格纸）
-- 方格线：`#E0DDD5`，间距 100px
-- 粉色区域：bg `#FDE8E8` border `#E8A0A0`
-- 蓝色区域：bg `#E0EEFF` border `#8BB8E8`
-- 黄色区域：bg `#FFF5E0` border `#E8C878`
-- 深色框：bg `#2D3748` border `#1A202C`
-- 标题文字：`#2D3748`
-- 正文文字：`#4A5568`
-- 强调色：`#C05050`
-- 白色：`#FFFFFF`
-- 箭头：`#6B7280`
+- 背景 `#F5F5F0`（米白方格纸），方格线 `#E0DDD5`，间距 100px
+- 粉 bg `#FDE8E8` border `#E8A0A0`
+- 蓝 bg `#E0EEFF` border `#8BB8E8`
+- 黄 bg `#FFF5E0` border `#E8C878`
+- 深 bg `#2D3748` border `#1A202C`
+- 文字：标题 `#2D3748`，正文 `#4A5568`，强调 `#C05050`
+- 箭头 `#6B7280`
 
 ### 字体
 - 全部使用 **站酷快乐体** (`@fontsource/zcool-kuaile`)
-- T1 标题：64px（场景标题、核心公式）
-- T2 正文：40px（概念名称、关键信息）
-- T3 注释：26px（补充说明、标签）
+- T1 标题 64px / T2 正文 40px / T3 注释 26px
 
 ### 手绘风格
-- 使用 `roughjs` 库（roughness: 1.5, bowing: 1）
-- 确定性种子（seed 参数）保证渲染一致
-- 箭头使用粗胖实心方块箭头（矩形身体 + 三角头）
+- Box/Arrow **内联 SVG 实现**（不要用 roughjs，会在 Remotion 中闪烁）
+- 箭头：粗胖实心方块箭头（矩形身体 + 三角头）
 
 ### 音频参数
-- **旁白音量**：volume={3.0}（腾讯云 TTS 原始音量偏小，需放大）
-- **BGM 音量**：6%，开头 1 秒淡入，结尾 1 秒淡出
-- **BGM 文件**：`public/bgm.mp3`（全局循环播放）
-- BGM 音量用回调函数实现淡入淡出：
-```tsx
-const bgmVolume = (frame: number) => {
-  const fadeIn = interpolate(frame, [0, 30], [0, 0.06], { extrapolateRight: "clamp" });
-  const fadeOut = interpolate(frame, [totalF - 30, totalF], [0.06, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  return Math.min(fadeIn, fadeOut);
-};
-<Audio src={staticFile("bgm.mp3")} volume={bgmVolume} />
-```
+- **旁白音量**：腾讯云 TTS `volume={5.0}`（原始输出偏小），vibevoice-tts `volume={1.0}`
+- **BGM**：音量 `0.03`（3%），开头 1 秒淡入，结尾 1 秒淡出，文件 `{REMOTION_DIR}/public/bgm.mp3`，必须 `loop`
 
 ### 动画
 - 元素入场：`Fade`（淡入+上移）或 `Pop`（spring 弹入）
-- 动画 delay 按语音时长均匀分布，最后一个动画在语音快结束时出现
-- 场景间 PAD = 0.3s，几乎无缝衔接
+- 动画 delay 绑定到触发句子的开始时间：`delay = (trigger / subCount) * sceneDur`
+- 场景间 PAD = 0.3s
+- **不能有黑屏**：每个 Sequence 内必须重绘 Grid 背景（见 canonical-video-reference.md）
 
 ## 工作流程
 
-### Step 1: 分析内容，写演讲稿 ⚠️ 最重要的一步
+### Step 1: 写演讲稿 ⭐ 最重要的一步
 
-演讲稿决定视频质量。必须反复润色，不能草率。
+**必读** `references/script-writing.md`。
 
----
+三步提炼：核心主张（1 句）→ 关键论点（3-5 个）→ 7-8 个场景。
 
-#### 1.1 提炼：从原文到核心骨架
+五种骨架选一种：揭秘型 / 问题-方案型 / 概念拆解型 / 对比型 / 清单型。
 
-原文通常信息量远大于视频容量。第一步是**做减法**，不是搬运原文，而是提炼。
+写完逐条过自检清单（见 script-writing.md 第 7 节）。
 
-**三步提炼法：**
-1. **读完原文，用一句话概括全文核心主张**（如果概括不出来，说明还没理解透）
-2. **列出支撑这个主张的 3-5 个关键论点**（这些论点就是你的场景候选）
-3. **砍掉观众不需要知道的细节**——视频不是文档，观众只需要"啊原来是这样"的顿悟感，不需要完整的技术细节
+### Step 2: 设计分镜，生成 scene-config.json
 
-**提炼公式：**
-```
-原文 1000+ 字 → 核心主张（1句话）+ 关键论点（3-5个）→ 4-6 个场景
-```
+**必读** `references/scene-config-schema.md`。
 
-**示例（本次实操）：**
-- 原文：3000+ 字技术文章，覆盖 15 个工具的详细分析
-- 核心主张：Claude Code 内部藏了 39 个工具，Anthropic 的工程纪律比模型能力更重要
-- 关键论点：源码泄露 → 7大类全景 → 文件系统最核心 → 搜索Shell有隐藏设计 → 四大设计哲学
-- 砍掉的：每个工具的参数细节、PowerShell、WebFetch/WebSearch 的具体机制、MCP 全部细节
+操作：
+1. 演讲稿按句拆分 → 填入每个场景的 `subtitles[]`
+2. 为每句话设计视觉元素 → 填入 `elements[]`，`trigger` 指向对应句子索引
+3. 为每个元素标 `row` 编号（同 row 并排，不同 row 上下）
+4. 校验所有 `trigger` 值在 `[0, subtitles.length)` 范围内
+5. **`meta.topic` 字段必填**，后续资产目录隔离要用
+6. **`scenes[].audio` 路径必须带 topic 子目录**：`audio/{topic}/scene1.wav`
 
-#### 1.2 结构：五种经典叙事骨架
+核心原则：**画面演概念，不搬字幕**。AI 只决定语义布局，不算坐标。
 
-根据内容类型选一种骨架，不要凭感觉随意编排：
+### Step 2.5: 输出等用户确认 -- 必须停下来
 
-| 骨架类型 | 适用场景 | 结构 | 示例 |
-|---------|---------|------|------|
-| **揭秘型** | 源码分析、内幕爆料 | 事件引爆→全景概览→逐层深入→总结升华 | 本次视频 |
-| **问题-方案型** | 技术痛点、最佳实践 | 痛点共鸣→原因分析→解决方案→效果对比 | "你的Agent为什么总崩" |
-| **概念拆解型** | 新技术/新概念科普 | 类比引入→定义拆解→组成部分→意义/趋势 | "什么是Harness" |
-| **对比型** | A vs B、新旧对比 | 展示旧方式→暴露问题→引入新方式→对比总结 | "Prompt vs Context Engineering" |
-| **清单型** | Top N、最佳实践列表 | 开场定调→逐条展开→总结串联 | "5个你不知道的Git技巧" |
-
-**选好骨架后，把论点填进去，就是场景大纲。**
-
-#### 1.3 开场：3秒定生死
-
-竖屏视频观众的注意力窗口极短。**前3秒决定观众划不划走。**
-
-**三种强开场模板：**
-
-| 模板 | 公式 | 示例 |
-|------|------|------|
-| **事件型** | [刚发生的事] + [为什么你应该关注] | "前几天Claude Code源码泄露了,整个AI圈都炸锅了" |
-| **反常识型** | [你以为的] + [其实是] | "你以为Claude只会写代码? 其实你只用了它20%的能力" |
-| **痛点型** | [你遇到过X吗] + [今天解决它] | "你的Agent上线就崩? 不是模型不行,是缺了一层东西" |
-
-**开场禁忌：**
-- ❌ "大家好，今天我来给大家讲一下..."（无聊，立刻划走）
-- ❌ 从定义开始讲（"XXX是一种..."）
-- ❌ 铺垫太长，超过15秒还没进入正题
-
-#### 1.4 收尾：给一个带走的金句
-
-观众看完视频能记住的，往往只有最后一句话。
-
-**收尾三要素：**
-1. **回扣主题**：把开头抛出的问题/悬念收回来
-2. **升华观点**：从具体细节拉高到更大的认知（不是简单重复前面说的）
-3. **一句话金句**：可以被观众直接转述给别人的那种
-
-**好收尾 vs 坏收尾：**
-- ❌ "以上就是今天的内容,希望对大家有帮助"（废话）
-- ❌ "试试这39个工具,你会发现全新的世界"（空洞，没有认知增量）
-- ✅ "生产级的Agent不是模型多聪明,而是工程纪律有多严. 这才是Anthropic真正的护城河."（有观点、可转述）
-
-#### 1.5 口语化：把书面语翻译成人话
-
-技术文章天然是书面语，必须做一次"翻译"。
-
-**翻译对照表：**
-
-| 书面语 | 口语化 |
-|--------|--------|
-| 该工具支持5种内容类型 | 这个工具能读5种东西 |
-| 源码中存在一个优化机制 | 源码里藏了一个小心机 |
-| 此设计防止了AI盲目覆盖文件 | 这就是防止AI搞坏你代码的保险 |
-| 安全相关代码量远超功能代码 | 光安全代码就超过300KB，比很多独立项目都大 |
-
-**口语化检验法：** 把稿子念出来，如果感觉像在"读稿"而不是"聊天"，就还不够口语化。
-
-**语气词用量：** 每场景至少出现 1-2 个 "你""咱们""对吧""好家伙""说白了"，但不要每句话都加。
-
-#### 1.6 场景过渡：缝合而不是跳切
-
-场景之间如果没有过渡语，观众会感觉"突然换了个话题"。
-
-**过渡公式：[上一场景的总结/钩子] + [引出下一场景]**
-
-| 过渡类型 | 公式 | 示例 |
-|---------|------|------|
-| **递进型** | "X搞定了，那Y呢？" | "文件搞定了,搜索和执行命令呢? 这里面坑更多." |
-| **揭示型** | "看完X，你会发现Y" | "看完这些工具,你会发现Anthropic的工程师藏了四个设计原则." |
-| **转折型** | "但X只是表面，真正的Z是..." | "但这只是冰山一角，真正让我震撼的是下面这个." |
-| **聚焦型** | "全局看完了，咱们挑X拆开看" | "七大类里面,用得最多的是文件系统.咱们拆开看." |
-
-#### 1.7 自检清单
-
-写完稿子后，逐条检查：
-
-- [ ] **一句话能概括全片主张吗？** 如果不能，说明主线不清晰
-- [ ] **开场3秒有没有钩子？** 念一遍前两句，问自己会不会划走
-- [ ] **每个场景只讲1个核心点？** 如果一个场景塞了2个以上论点，拆开
-- [ ] **场景之间有过渡语吗？** 检查每个场景的首句和上一场景的尾句
-- [ ] **收尾有金句吗？** 能不能用一句话被别人转述
-- [ ] **念出来像聊天还是读稿？** 大声念一遍，书面感太强就改
-- [ ] **总字数控制在合理范围？** 4-6场景，每场景60-120字，总计300-600字
-- [ ] **中文标点已替换为英文标点？** TTS 要求：`，→,` `。→.` `？→?`
-
----
-
-**技术约束：**
-- 每场景 60-120 字中文讲解（对应 10-25 秒语音）
-- 中文标点用英文标点替代（TTS要求）：`，→,` `。→.` `？→?`
-- 4-6 个场景为宜，总时长控制在 1-3 分钟
-
-### Step 2: 设计分镜
-
-为每个场景设计视觉方案。核心原则：**画面演概念，不搬字幕**。
-
-每个场景需要确定：
-- 语音说到哪句话 → 画面出现什么
-- 用什么视觉隐喻表达概念（而不是把文字放在画面上）
-- 需要哪些插图素材（SVG）
-
-### Step 2.5: 输出分镜文档，等待用户确认 ⚠️ 必须停下来
-
-**在开始生成 TTS 和写代码之前，必须先输出分镜文档让用户 review。**
-
-**分镜文档存储位置：** `{CWD}/output/{topic}-{timestamp}/storyboard.md`（CWD = 当前工作目录，即运行 `pwd` 的结果，不是用户 home 目录）
-
-先创建输出目录（注意使用绝对路径）：
+**创建输出目录（用 scaffold 脚本）：**
 ```bash
-mkdir -p "$(pwd)/output/{topic}-{timestamp}"
+cd {CWD}
+bash {SKILL_DIR}/scripts/new_video.sh {topic}
+# 会创建 output/{topic}-{timestamp}/ 并生成空 scene-config.json 模板
 ```
+> 该脚本校验 topic 格式（必须小写字母+数字+连字符），创建 `audio/{topic}/` 和 `assets/{topic}/` 子目录。
 
-然后将分镜文档写入 `{CWD}/output/{topic}-{timestamp}/storyboard.md`（CWD 通过 `pwd` 获取），格式如下：
+随后用 AI 将完整 scene-config.json 写入 `{OUTPUT_DIR}/scene-config.json`（覆盖模板）。
 
-```markdown
-# 分镜文档：{视频标题}
+**在对话中展示给用户：**
 
-> 生成时间：{timestamp}
-> 输出目录：output/{topic}-{timestamp}/
+1. **全局结构概览**：场景 1 → 场景 2 → ... → 场景 N，递进逻辑说明
+2. **每场景摘要**：语音稿全文 + 画面元素列表（type + trigger 对应哪句）
+3. **生成封面图（优先使用内置文生图工具）**：
+   - ✅ **首选方案**：调用当前 Agent 环境中的 `image_gen` 工具（如 WorkBuddy/Claude Code 内置的 image_gen），按 `references/cover-prompt.md` 构造提示词，**size 设为 `1024x1536`（9:16 竖版，与视频比例一致）**，直接输出到 `{OUTPUT_DIR}/cover.png`
+   - ⚠️ **降级方案**：如果当前环境没有文生图工具，输出提示词让用户复制到 nano banana / Midjourney，生成后放到 `{OUTPUT_DIR}/cover.png`
+   - 封面用于视频开场 0.5 秒。在 `scene-config.json` 中设 `meta.cover = "cover.png"`，无封面则设为 `null`
+4. **素材清单**：所有 SVG 文件名和描述
 
----
-
-## 全局结构
-
-场景1: {一句话概括} → 场景2: ... → 场景N: ...
-
-**递进逻辑：** {说明全局为什么这样编排}
-**场景过渡：** {列出每个场景间的承接语}
-
----
-
-## 封面
-
-封面图由用户使用 nano banana 手动生成，尺寸 9:16（--ar 9:16）。
-
-### 封面提示词
-
-> 以下提示词按照 gen-warm-pic 技能模板生成，可直接复制到 nano banana 使用。
-
-```
-{读取 /Users/shuaizi/.codebuddy/skills/skills/gen-warm-pic 技能的 SKILL.md，
-按其模板格式生成完整的中文提示词，包含固定的标题块、副标题块、尾部风格块，
-内容围绕本视频主题设计}
-```
-
-### 封面文件约定
-
-- **文件名：** `output/{topic}-{timestamp}/cover.png`
-- **尺寸：** 9:16 竖屏（与视频匹配）
-- **用法：** 用户生成后放到上述路径，告知 Claude Code "封面已放好"
-- **视频效果：** 0.5 秒纯模糊过渡
-
----
-
-## 场景 1: {场景标题}（预计 Xs）
-
-### 语音稿
-> {完整讲解文字，口语化，含到下一场景的过渡语}
-
-### 布局（ASCII）
-```
-┌──────────────────────────────┐
-│          1080 × 1920         │
-│                              │
-│   ┌──T1: 场景标题──┐         │
-│   └────────────────┘         │
-│                              │
-│      ┌──────────────┐        │
-│      │   [插图]      │        │
-│      │  马+马具      │        │
-│      │  (horse.svg)  │        │
-│      └──────────────┘        │
-│                              │
-│   ┌─────────────────────┐    │
-│   │ 蓝色Box             │    │
-│   │ T2: Agent=Model+... │    │
-│   └─────────────────────┘    │
-│                              │
-│   ┌──────┐    ┌──────┐       │
-│   │粉色Box│    │黄色Box│      │
-│   │T2:xxx│    │T2:xxx│       │
-│   └──────┘    └──────┘       │
-│                              │
-│  ┌─字幕区──────────────────┐ │
-│  │ "讲解文字跟随语音"       │ │
-│  └─────────────────────────┘ │
-│  ─────进度条 3/5──────────── │
-│                      0x00AI  │
-└──────────────────────────────┘
-```
-说明：
-- [插图] 表示 SVG 素材占位，无法用 ASCII 画出的用文字描述内容
-- 颜色/样式在说明中标注
-
-### 分镜时序
-| 时间 | 语音说到 | 画面动作 | 需要素材 |
-|------|---------|---------|---------|
-| 0-Xs | "xxx" | 标题 Fade 出现 | 无 |
-| X-Xs | "xxx" | [插图] Pop 弹入 | horse.svg |
-| X-Xs | "xxx" | 蓝色Box Fade 出现 | 无 |
-
-### 画面文字
-{只列出画面上出现的关键词/公式}
-
----
-
-## 场景 2: {场景标题}（预计 Xs）
-（同上格式，语音稿开头包含从场景1过来的承接语）
-
----
-
-...
-
----
-
-## 场景 N: {场景标题}（预计 Xs）— 收尾
-（语音稿必须包含总结性收尾，给观众记忆点）
-
----
-
-## 素材清单
-
-| # | 素材文件名 | 描述 | 用于场景 |
-|---|-----------|------|---------|
-| 1 | xxx.svg | xxx | 场景X |
-| 2 | xxx.svg | xxx | 场景X |
-
----
-
-## 文件约定总览
-
-| 文件 | 路径 | 说明 |
-|------|------|------|
-| 分镜文档 | `output/{topic}-{timestamp}/storyboard.md` | 本文档 |
-| 封面图 | `output/{topic}-{timestamp}/cover.png` | 用户手动生成 |
-| TTS音频 | `output/{topic}-{timestamp}/audio/scene{N}.wav` | Step 3 生成 |
-| SVG素材 | `output/{topic}-{timestamp}/assets/{name}.svg` | Step 4 生成 |
-| 最终视频 | `output/{topic}-{timestamp}/video.mp4` | Step 6 输出 |
-```
-
-**输出分镜文档后，必须询问用户：**
-1. 演讲稿逻辑是否清晰？场景过渡是否自然？
-2. 视觉隐喻是否合适？
-3. 封面提示词是否满意？（用户需要手动生成封面图）
-4. 有哪些场景需要调整？
+询问用户：演讲稿是否清晰？视觉元素是否合适？封面提示词是否满意？
 
 **用户确认后才进入 Step 3。**
 
-### Step 3: 生成 TTS 音频
+### Step 3: 生成 TTS 音频，回填时长
 
-**腾讯云 TTS（推荐）：**
-```bash
-python3 scripts/tts_tencent.py --text "讲解文字" --output output_dir/audio/scene1.wav
-```
-- 音色：专业梓欣 602005，1.2倍速
-- 密钥在 `.env` 文件中
-- 注意：先生成所有 TTS，确认时长后再写场景代码（TTS 是瓶颈）
+TTS 方案由 `meta.ttsProvider` 决定：
+- `"tencent"` → **本 skill 自带的**腾讯云 TTS（需要 `{SKILL_DIR}/.env` 中有 `TENCENT_SECRET_ID`/`TENCENT_SECRET_KEY`）
+- `"vibevoice"` → 本地 vibevoice-tts（**可选外部依赖**，需要额外安装 `~/.codebuddy/skills/skills/vibevoice-tts` 及其 venv。未安装则降级为 tencent 或提示用户选择）
 
-**备选 vibevoice-tts（本地）：**
+**先创建 topic 隔离的音频目录：**
 ```bash
-uv run --python {VIBEVOICE_DIR}/.venv/bin/python {VIBEVOICE_DIR}/scripts/tts_generate.py \
-  --text "讲解文字" --output output_dir/audio/scene1.wav --speaker_names zh-Xinran_woman
+mkdir -p {OUTPUT_DIR}/audio/{topic}
 ```
 
-### Step 4: 生成插图素材
+**腾讯云 TTS：**
+```bash
+python3 {SKILL_DIR}/scripts/tts_tencent.py \
+  --text "讲解文字" \
+  --output {OUTPUT_DIR}/audio/{topic}/scene1.wav
+```
+音色：专业梓欣 602005，1.1 倍速。长文本用 `{SKILL_DIR}/scripts/tts_batch.py`。
 
-为每个场景生成 SVG 手绘风格插图，存放到 `output_dir/assets/`。
+**vibevoice-tts（可选外部 skill）：**
+```bash
+# 前置：确认 ~/.codebuddy/skills/skills/vibevoice-tts/.venv 存在；
+# 不存在时告知用户运行 `bash ~/.codebuddy/skills/skills/vibevoice-tts/scripts/setup.sh` 初始化，
+# 或将 scene-config.json 的 meta.ttsProvider 改为 "tencent"。
+VIBEVOICE_DIR=~/.codebuddy/skills/skills/vibevoice-tts
+uv run --python ${VIBEVOICE_DIR}/.venv/bin/python ${VIBEVOICE_DIR}/scripts/tts_generate.py \
+  --text "讲解文字" \
+  --output {OUTPUT_DIR}/audio/{topic}/scene1.wav \
+  --speaker_names zh-Xinran_woman
+```
 
-SVG 风格要求：
-- 400×400 viewBox，透明背景
-- 使用设计规范中的色彩
-- stroke-width: 3-4px，rounded corners
+**回填 duration：**
+```bash
+duration=$(ffprobe -v quiet -show_entries format=duration -of csv=p=0 {OUTPUT_DIR}/audio/{topic}/scene1.wav)
+```
+用 Edit 写回 scene-config.json 对应场景的 `"duration": null` 行。
+
+**必须所有场景都回填 duration 才进入下一步。**
+
+### Step 3.5: 校验时长，必要时回调修稿
+
+- 单场景 duration 应在 **18-30 秒**
+- 总时长（scenes duration 之和 + pad + 封面）应在 **2:30 - 3:30**
+
+不通过：打印问题摘要给用户，确认修改 → 只重跑改过场景的 TTS → 再校验。
+
+### Step 4: 计算 timeline.json ⚡ 可与 Step 5 并行
+
+Claude Code 直接计算，用 Write 写出 `{OUTPUT_DIR}/timeline.json`，不需要跑脚本。
+
+**计算逻辑：**
+```python
+fps = 30
+padFrames = round(0.3 * fps)  # 9
+coverFrames = round(meta.coverDuration * fps) if meta.cover else 0
+
+globalOffset = coverFrames
+for scene in scenes:
+    scene.startFrame = globalOffset
+    scene.durationFrames = round(scene.duration * fps)
+    # 校验 trigger 在 [0, len(subtitles)) 范围，越界立即报错回到 Step 2
+    for elem in scene.elements:
+        assert 0 <= elem.trigger < len(scene.subtitles)
+    globalOffset = scene.startFrame + scene.durationFrames + padFrames
+
+totalFrames = globalOffset - padFrames  # 最后场景无尾部 pad
+```
+
+**timeline.json 格式（极简）：**
+```json
+{
+  "totalFrames": 5226,
+  "totalDuration": 174.2,
+  "cover": { "startFrame": 0, "durationFrames": 15 },
+  "scenes": [
+    { "id": "scene1", "startFrame": 15, "durationFrames": 690, "duration": 23.0 }
+  ]
+}
+```
+
+> 字幕/元素的场景内时间由视频代码从 scene-config.json 实时计算（按句数均分），不存到 timeline.json。
+
+**打印时间轴摘要供核对：**
+```
+封面  [0.0s - 0.5s]
+场景1 [0.5s - 23.5s] "源码泄露" 3 句 / 3 元素
+场景2 [23.8s - 48.2s] ...
+总时长: 174.2s (2:54)
+```
+
+### Step 5: 生成 SVG 插图 ⚡ 可与 Step 4 并行
+
+从 scene-config.json 找所有 `type: "svg"` 的元素，用 Write 工具创建文件到 `{OUTPUT_DIR}/assets/{name}.svg`。
+
+**SVG 规范：**
+- `viewBox="0 0 400 400"`，透明背景
+- 使用设计规范色彩
+- `stroke-width: 3-4px`，`stroke-linecap: round`，`stroke-linejoin: round`
 - 有机线条（非完美几何），保持手绘感
+- 所有元素内联，不引用外部图片/字体
 
-### Step 5: 编写 Remotion 场景代码
+参考已有素材：`{REMOTION_DIR}/public/assets/` 下有历史 SVG。
 
-在 `{SKILL_DIR}/remotion-project/` 中编写视频代码。
+### Step 6: 同步资源到 Remotion 项目
 
-**项目结构：**
+**新架构（2026-04 重构）**：`LightclawaceVideo.tsx` 已是"数据驱动的 canonical 渲染器"——它动态读取 `scene-config.json` 的 `meta.topic`、subtitles、elements，**不需要为每个新视频复制/修改 tsx**。只需：
+
+1. 覆盖 `src/scene-config.json` 和 `src/timeline.json`
+2. 把资源复制到 `public/` 对应的 topic 子目录
+3. 直接跑 Studio / 渲染
+
+**6a. 复制资源到 remotion public（topic 隔离）：**
+```bash
+# 音频：隔离到 public/audio/{topic}/
+mkdir -p {REMOTION_DIR}/public/audio/{topic}
+cp {OUTPUT_DIR}/audio/{topic}/*.wav {REMOTION_DIR}/public/audio/{topic}/
+
+# SVG：隔离到 public/assets/{topic}/
+mkdir -p {REMOTION_DIR}/public/assets/{topic}
+cp {OUTPUT_DIR}/assets/*.svg {REMOTION_DIR}/public/assets/{topic}/ 2>/dev/null || true
+
+# 封面（如有）
+cp {OUTPUT_DIR}/cover.png {REMOTION_DIR}/public/assets/cover_{topic}.png 2>/dev/null || true
 ```
-remotion-project/
-├── src/
-│   ├── index.tsx          # 入口，registerRoot
-│   └── VideoComposition.tsx  # 视频场景代码
-├── public/
-│   ├── audio/             # TTS 音频文件
-│   ├── assets/            # SVG 插图素材
-│   └── bgm.mp3           # 背景音乐
-└── package.json
+
+> **为什么 topic 子目录：** 多个视频共用 `public/` 会互相覆盖。每个视频的 `scenes[].audio` 格式为 `audio/{topic}/scene1.wav`，SVG 的 `src` 为 `assets/{topic}/xxx.svg`，新旧视频互不干扰。
+
+**6b. 覆盖 JSON 数据（单一事实源）：**
+```bash
+cp {OUTPUT_DIR}/scene-config.json {REMOTION_DIR}/src/scene-config.json
+cp {OUTPUT_DIR}/timeline.json    {REMOTION_DIR}/src/timeline.json
 ```
 
-**必须包含的全局元素：**
-- 方格纸背景（Grid，100px 间距）
-- BGM 背景音乐（volume 6%，开头结尾 1 秒淡入淡出）
-- 旁白音频（每场景独立 Audio，volume={3.0}）
-- 字幕（Subtitle，底部半透明深色背景，跟随语音逐句显示）
-- 进度条（ProgressBar，底部红色进度条 + 场景编号）
-- 品牌水印（右上角 "0x00AI"，半透明）
+> 这是同一时刻 Remotion 项目中唯一活跃的视频数据。下次渲染另一个视频时再覆盖即可。历史视频数据如需保留，在 `{OUTPUT_DIR}` 里自动归档。
 
-**封面：** 如有封面图，0.5 秒纯模糊过渡（blur 0→12px）
+**6c. 不需要改 tsx / index.tsx！**
 
-**字幕时间轴：** 基于 TTS 实际音频时长精确计算每个场景偏移量，按语句切分。
+index.tsx 已注册 id 为 `VideoMain` 的 Composition，`durationInFrames` 从 `timeline.totalFrames` 自动读取，`LightclawaceVideo` 组件从 `meta.topic` 动态拼接资源路径。
 
-**动画时序：** 每场景的动画 delay 按音频时长均匀分布：
-- 第一个元素在 0-1s 出现
-- 最后一个元素在音频结束前 2-3s 出现
-- 不要让所有动画在前半段就播完
+**仅当你需要改组件逻辑（新增元素类型、动画）时才编辑 `LightclawaceVideo.tsx`。**
 
-### Step 6: 渲染输出
+### Step 6.5: 在线预览校验 -- 必须停下来
 
 ```bash
-cd {SKILL_DIR}/remotion-project
-npx remotion render src/index.tsx CompositionId --output {output_dir}/video.mp4 --concurrency=1
+cd {REMOTION_DIR}
+npx remotion studio src/index.tsx
 ```
 
-注意 `--concurrency=1` 避免内存问题。
+打开 `http://localhost:3000`，选择 **`VideoMain`** composition，检查：
+- [ ] 字幕出现时机与语音内容对得上
+- [ ] 元素在对应语句说出时出现
+- [ ] 单行单元素是否居中，多行是否整体居中
+- [ ] 无闪烁、无黑帧
+- [ ] 字体正确（站酷快乐体）
+- [ ] BGM 不盖过旁白
 
-## 每次视频生成的目录结构
+问题调整：
+- 时间不对 → 改 scene-config.json 的 subtitles 或 elements.trigger → 回 Step 4 重新计算 timeline.json → 重跑 6b
+- 画面不对 → 改 scene-config.json 的 elements → 重跑 6b
+- 组件渲染不对 → 改 LightclawaceVideo.tsx（一次性修复，之后所有视频受益）
 
-在当前工作目录（`pwd` 的结果）下创建独立子目录。**所有文件操作必须使用绝对路径，先通过 `pwd` 获取当前工作目录，再拼接相对路径。**
+Studio 热更新，改完刷新即可。用户确认后按 Ctrl+C 关掉，进入 Step 7。
+
+### Step 7: 全量渲染
+
+```bash
+cd {REMOTION_DIR}
+npx remotion render src/index.tsx VideoMain \
+  --output {OUTPUT_DIR}/video.mp4 \
+  --concurrency=1
 ```
-{CWD}/output/{topic}-{timestamp}/
-├── audio/           # TTS 音频
-│   ├── scene1.wav
-│   ├── scene2.wav
-│   └── ...
-├── assets/          # SVG 插图
-│   ├── illustration1.svg
-│   └── ...
-├── cover.png        # 封面图（可选）
-└── video.mp4        # 最终输出
+
+`--concurrency=1` 避免内存问题。3 分钟视频约渲染 10-15 分钟。
+
+完成后打印：
+```
+✅ 视频渲染完成！
+  文件：{OUTPUT_DIR}/video.mp4
+  时长：{totalDuration}s
+  尺寸：1080x1920
+  场景数：{N}
+  topic：{topic}
 ```
 
-## 组件库参考
+## 输出目录结构
 
-模板项目 `remotion-project/src/` 中包含以下可复用组件：
-
-| 组件 | 用途 | 关键 Props |
-|------|------|-----------|
-| `Grid` | 方格纸背景 | 固定100px |
-| `Fade` | 淡入+上移动画 | delay（秒） |
-| `Pop` | Spring弹入动画 | delay（秒） |
-| `Box` | roughjs手绘矩形 | x,y,w,h,fill,stroke,dash,seed |
-| `Arrow` | 粗胖实心方块箭头 | x,y,w,h,seed |
-| `Badge` | 编号圆形标注 | n,x,y,color |
-| `A` | 图片/SVG素材 | src,x,y,size |
-| `T1/T2/T3` | 三阶梯文字 | children,x,y,color |
-| `Subtitle` | 字幕层 | 基于subtitles数组 |
-| `ProgressBar` | 进度条 | 自动计算 |
-| `Watermark` | 品牌水印 | 固定"0x00AI" |
-| `Cover` | 封面模糊过渡 | 0.5秒 |
-| `CollapseSwap` | 积木搭好→散落 | trigger,standing,fallen |
+```
+{OUTPUT_DIR}/
+├── scene-config.json     # 单一数据源
+├── timeline.json         # 派生时间轴
+├── audio/
+│   └── {topic}/          # topic 隔离，避免覆盖旧视频
+│       ├── scene1.wav
+│       └── ...
+├── assets/               # SVG 插图
+├── cover.png             # 封面（可选）
+└── video.mp4             # 最终输出
+```
 
 ## Troubleshooting
 
-- **roughjs 闪烁**：确保每个 Box/Arrow 使用固定 seed 值
-- **字体没加载**：确认 `@fontsource/zcool-kuaile` 已安装并 import
-- **TTS 中文标点发音异常**：讲解文字中的中文标点必须转为英文标点
-- **音频时长与动画不同步**：先生成 TTS 获取实际时长，再用时长计算动画 delay
-- **渲染内存不足**：使用 `--concurrency=1` 参数
-- **字幕不匹配语音**：字幕时间基于精确的音频时长 + 场景 PAD 偏移计算
+### 开发相关
+- **字幕与语音不同步**：检查 scene-config.json 的 duration 是否已回填、timeline.json 是否重新生成
+- **动画时机不对**：检查 elements[].trigger 是否指向正确的 subtitle 索引
+- **trigger 越界报错**：trigger 必须 `>= 0` 且 `< subtitles.length`
+- **Box 闪烁**：确认没有用 roughjs canvas，改用 RoughBox（内联 SVG）
+- **字体没加载**：`@fontsource/zcool-kuaile` 已安装且顶部 import
+- **TTS 中文标点发音异常**：讲解文字中文标点必须转英文
+- **渲染内存不足**：`--concurrency=1`
+- **场景间跳帧/重叠**：Sequence 的 durationInFrames 不包含 pad
+- **场景间黑帧/黑屏**：每个 Sequence 内必须重绘 Grid 背景（见 canonical-video-reference.md）
+- **改稿后视频没变**：改 scene-config.json 后必须重跑 Step 3→4→6b，并重新复制资源到 public/
+- **staticFile 找不到**：确认 Step 6a 已把资源按 topic 子目录复制到 `{REMOTION_DIR}/public/`
+
+### 迁移/环境相关
+- **腾讯云 TTS 报"密钥未找到"**：`.env` 必须在 `{SKILL_DIR}/.env`（不是 CWD），可 `cp .env.example .env` 后填入
+- **`ffprobe: command not found`**：未安装 ffmpeg。macOS `brew install ffmpeg`；Ubuntu `apt-get install ffmpeg`
+- **`npx: command not found` 或 Studio 报缺依赖**：未跑过 `npm install`，运行 `bash scripts/setup.sh` 或 `cd remotion-project && npm install`
+- **Python `ModuleNotFoundError: tencentcloud`**：未装 Python 依赖，运行 `pip install -r requirements.txt`
+- **bgm.mp3 不存在**：`.gitignore` 会跳过 public/ 大部分内容但白名单保留 bgm.mp3；如果克隆后仍缺失，从备份手动复制到 `{REMOTION_DIR}/public/bgm.mp3`
+- **Remotion Studio 只显示 VideoMain 和 Prototype**：这是当前设计——一次只跑一个主视频（VideoMain）。想并列多个视频做对比预览，复制 index.tsx 的 Composition 并改 id
 
 ## 性能注意事项
 
-- **TTS 是瓶颈**：腾讯云 TTS 较快（秒级），vibevoice 本地 TTS 需要 2-5x 实时因子
-- **推荐工作流顺序**：先生成所有 TTS → 确认时长 → 再写场景代码
-- **渲染时间**：1080×1920 30fps 的 1 分钟视频，渲染约 3-5 分钟
+- **TTS 是瓶颈**：腾讯云秒级，vibevoice 本地需 2-5x 实时因子
+- **推荐工作流**：TTS 全部生成 → 回填 duration → 计算 timeline（可与 SVG 并行）→ 写场景代码
+- **预览优先**：全量渲染前用 Studio 实时预览，改代码即时生效
+
+## 踩坑经验
+
+（由 AI 在实际调用中自动积累。只记录经过 **2 次及以上尝试** 才成功的情况。格式：`- 场景描述：经验要点`）
+
+- LightclawaceVideo / 腾讯云 TTS 旁白偏小：`volume={5.0}` 才能盖过 BGM，文档曾写 3.0 不够
+- Remotion Sequence 切换 / PAD 黑屏：每个 Sequence 内必须重绘 `<Grid />`，只靠外层 AbsoluteFill 的 Grid 在 Sequence 活跃期间会被遮挡
+- RoughBox / 手绘矩形闪烁：roughjs 每帧重算路径在 Remotion 中会闪烁，改用内联 SVG `<rect>` + 伪高光条
+- 字幕时间分配 / 按字数 vs 按句数：按字数比例分配对中英混合不稳定，改为按句数均匀分配（`(i/subCount) * sceneDur`）更可靠
+- 多视频共用 public/ / 资源覆盖：audio/assets 必须按 topic 子目录隔离（`public/audio/{topic}/`），否则新视频会覆盖旧视频的资源

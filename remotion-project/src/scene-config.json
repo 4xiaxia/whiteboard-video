@@ -1,0 +1,42 @@
+{
+  "meta": {
+    "title": "Canonical 示例（空）",
+    "fps": 30,
+    "width": 1080,
+    "height": 1920,
+    "pad": 0.3,
+    "cover": null,
+    "coverDuration": 0.5,
+    "ttsProvider": "tencent",
+    "topic": "lightclawace"
+  },
+  "scenes": [
+    {
+      "id": "scene1",
+      "title": "占位场景",
+      "audio": "bgm.mp3",
+      "duration": 3.0,
+      "subtitles": [
+        { "text": "这是一个占位场景。" },
+        { "text": "请运行 new_video.sh 创建你自己的视频工作区。" }
+      ],
+      "elements": [
+        {
+          "type": "title",
+          "content": "whiteboard-video canonical",
+          "row": 0,
+          "trigger": 0,
+          "animation": "fade"
+        },
+        {
+          "type": "box",
+          "content": "运行 scripts/new_video.sh",
+          "color": "blue",
+          "row": 1,
+          "trigger": 1,
+          "animation": "pop"
+        }
+      ]
+    }
+  ]
+}
